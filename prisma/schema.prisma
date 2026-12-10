@@ -1,0 +1,287 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String
+  email         String    @unique
+  passwordHash  String
+  phone         String?
+  role          String    @default("USER") // USER | ADMIN
+  avatarUrl     String?
+  emailVerified Boolean   @default(false)
+  verifyToken   String?
+  resetToken    String?
+  resetExpires  DateTime?
+  language      String    @default("en") // en | hi | te
+  city          String?
+  state         String?
+  isSuspended   Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  lostItems           LostItem[]
+  foundItems          FoundItem[]
+  verificationAnswers VerificationAnswer[]
+  notifications       Notification[]
+  ownerRecoveries     RecoveryRequest[]    @relation("OwnerRecoveries")
+  finderRecoveries    RecoveryRequest[]    @relation("FinderRecoveries")
+  adminActions        AdminAction[]
+  activityLogs        ActivityLog[]
+
+  @@index([email])
+  @@index([role])
+  @@index([city, state])
+}
+
+model Location {
+  id          String   @id @default(cuid())
+  state       String
+  city        String
+  district    String?
+  pincode     String
+  addressHint String   // Approximate public area only, never private home address
+  latitude    Float
+  longitude   Float
+  createdAt   DateTime @default(now())
+
+  lostItems  LostItem[]
+  foundItems FoundItem[]
+
+  @@index([city])
+  @@index([state])
+  @@index([pincode])
+  @@index([latitude, longitude])
+}
+
+model LostItem {
+  id                  String   @id @default(cuid())
+  userId              String
+  locationId          String
+  title               String
+  category            String
+  description         String
+  brand               String?
+  colour              String?
+  identifyingFeatures String   // Private details withheld from public view
+  rewardAmount        Int?     // Optional reward in INR
+  lostDate            DateTime
+  approximateTime     String?
+  status              String   @default("SUBMITTED") // SUBMITTED | AI_MATCHING | POTENTIAL_MATCH | VERIFICATION_PENDING | OWNERSHIP_VERIFIED | RECOVERY_ARRANGED | RECOVERED | CLOSED
+  aiAnalysisJson      String?
+  isFlagged           Boolean  @default(false)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  user     User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  location Location    @relation(fields: [locationId], references: [id])
+  images   ItemImage[]
+  matches  AIMatch[]   @relation("LostMatches")
+
+  @@index([userId])
+  @@index([category])
+  @@index([status])
+  @@index([lostDate])
+}
+
+model FoundItem {
+  id                     String   @id @default(cuid())
+  userId                 String
+  locationId             String
+  title                  String
+  category               String
+  description            String
+  brand                  String?
+  colour                 String?
+  visibleCharacteristics String
+  privateCharacteristics String   // Withheld details used by Verification Agent
+  contactPreference      String   @default("IN_APP_ONLY")
+  foundDate              DateTime
+  approximateTime        String?
+  status                 String   @default("SUBMITTED")
+  aiAnalysisJson         String?
+  isFlagged              Boolean  @default(false)
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  user     User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  location Location    @relation(fields: [locationId], references: [id])
+  images   ItemImage[]
+  matches  AIMatch[]   @relation("FoundMatches")
+
+  @@index([userId])
+  @@index([category])
+  @@index([status])
+  @@index([foundDate])
+}
+
+model ItemImage {
+  id                 String   @id @default(cuid())
+  lostItemId         String?
+  foundItemId        String?
+  url                String
+  altText            String?
+  isPrimary          Boolean  @default(false)
+  visualFeaturesJson String?
+  embeddingJson      String?
+  createdAt          DateTime @default(now())
+
+  lostItem  LostItem?  @relation(fields: [lostItemId], references: [id], onDelete: Cascade)
+  foundItem FoundItem? @relation(fields: [foundItemId], references: [id], onDelete: Cascade)
+
+  @@index([lostItemId])
+  @@index([foundItemId])
+}
+
+model AIMatch {
+  id               String   @id @default(cuid())
+  lostItemId       String
+  foundItemId      String
+  overallScore     Float
+  imageScore       Float
+  textScore        Float
+  categoryScore    Float
+  colourBrandScore Float
+  locationScore    Float
+  timeScore        Float
+  explanationJson  String
+  status           String   @default("DETECTED") // DETECTED | NOTIFIED | VERIFICATION_REQUESTED | VERIFIED | REJECTED | DISMISSED
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  lostItem        LostItem               @relation("LostMatches", fields: [lostItemId], references: [id], onDelete: Cascade)
+  foundItem       FoundItem              @relation("FoundMatches", fields: [foundItemId], references: [id], onDelete: Cascade)
+  questions       VerificationQuestion[]
+  recoveryRequest RecoveryRequest?
+
+  @@unique([lostItemId, foundItemId])
+  @@index([overallScore])
+  @@index([status])
+}
+
+model VerificationQuestion {
+  id            String   @id @default(cuid())
+  matchId       String
+  questionText  String
+  expectedHint  String   // Private expected answer hint, never exposed publicly
+  isAiGenerated Boolean  @default(true)
+  orderIndex    Int      @default(0)
+  createdAt     DateTime @default(now())
+
+  match   AIMatch              @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  answers VerificationAnswer[]
+
+  @@index([matchId])
+}
+
+model VerificationAnswer {
+  id             String   @id @default(cuid())
+  questionId     String
+  userId         String
+  answerText     String
+  isConsistent   Boolean  @default(false)
+  evaluatorNotes String?
+  adminReviewed  Boolean  @default(false)
+  adminDecision  String   @default("PENDING") // PENDING | APPROVED | REJECTED
+  createdAt      DateTime @default(now())
+
+  question VerificationQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  user     User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([questionId])
+  @@index([userId])
+}
+
+model Notification {
+  id         String   @id @default(cuid())
+  userId     String
+  matchId    String?
+  recoveryId String?
+  type       String   // AI_MATCH | VERIFICATION_REQUEST | RECOVERY_UPDATE | NEARBY_FOUND | STATUS_UPDATE
+  title      String
+  message    String
+  isRead     Boolean  @default(false)
+  channel    String   @default("IN_APP") // IN_APP | EMAIL | FCM
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@index([createdAt])
+}
+
+model RecoveryRequest {
+  id            String    @id @default(cuid())
+  matchId       String    @unique
+  ownerId       String
+  finderId      String
+  status        String    @default("VERIFICATION_PENDING") // REPORT_SUBMITTED | AI_MATCHING | POTENTIAL_MATCH | VERIFICATION_PENDING | OWNERSHIP_VERIFIED | RECOVERY_ARRANGED | RECOVERED | CLOSED
+  meetupHub     String?   // Safe public meetup point
+  scheduledAt   DateTime?
+  handoverNotes String?
+  timelineJson  String
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  match  AIMatch @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  owner  User    @relation("OwnerRecoveries", fields: [ownerId], references: [id])
+  finder User    @relation("FinderRecoveries", fields: [finderId], references: [id])
+
+  @@index([ownerId])
+  @@index([finderId])
+  @@index([status])
+}
+
+model AdminAction {
+  id         String   @id @default(cuid())
+  adminId    String
+  targetType String
+  targetId   String
+  actionType String
+  notes      String?
+  createdAt  DateTime @default(now())
+
+  admin User @relation(fields: [adminId], references: [id])
+
+  @@index([adminId])
+  @@index([targetType, targetId])
+}
+
+model ActivityLog {
+  id           String   @id @default(cuid())
+  userId       String?
+  action       String
+  entityType   String
+  entityId     String?
+  metadataJson String?
+  ipAddress    String?
+  createdAt    DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+}
+
+model AgentExecutionLog {
+  id                String   @id @default(cuid())
+  orchestratorRunId String
+  agentName         String
+  status            String   // RUNNING | COMPLETED | FAILED | RETRIED | FALLBACK
+  durationMs        Int
+  inputSummary      String?
+  outputSummary     String?
+  errorMessage      String?
+  createdAt         DateTime @default(now())
+
+  @@index([orchestratorRunId])
+  @@index([agentName])
+  @@index([createdAt])
+}
